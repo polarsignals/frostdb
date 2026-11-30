@@ -435,18 +435,19 @@ func Build(
 				// TODO(asubiotto): Log the error.
 				ordered = false
 			}
+			// Always synchronize before the final aggregation stage, even with a
+			// single goroutine (GOMAXPROCS=1). Without a synchronizer the partial
+			// aggregator is incorrectly put into final mode and skips the merge
+			// step, producing wrong results (polarsignals/frostdb#769).
 			var sync PhysicalPlan
-			if len(prev) > 1 {
-				// These aggregate operators need to be synchronized.
-				if ordered && len(plan.Aggregation.GroupExprs) > 0 {
-					sync = NewOrderedSynchronizer(pool, len(prev), plan.Aggregation.GroupExprs)
-				} else {
-					sync = Synchronize(len(prev))
-				}
+			if ordered && len(plan.Aggregation.GroupExprs) > 0 {
+				sync = NewOrderedSynchronizer(pool, len(prev), plan.Aggregation.GroupExprs)
+			} else {
+				sync = Synchronize(len(prev))
 			}
 			seed := maphash.MakeSeed()
 			for i := 0; i < len(prev); i++ {
-				a, err := Aggregate(pool, tracer, plan.Aggregation, sync == nil, ordered, seed)
+				a, err := Aggregate(pool, tracer, plan.Aggregation, false, ordered, seed)
 				if err != nil {
 					visitErr = err
 					return false
