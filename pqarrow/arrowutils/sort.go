@@ -255,9 +255,21 @@ func TakeListColumn(ctx context.Context, a *array.List, idx int, arr []arrow.Arr
 				return err
 			}
 		}
-		idxBuilder := valueBuilder.IndexBuilder()
+		total := 0
+		for _, i := range indices.Int32Values() {
+			if !a.IsNull(int(i)) {
+				start, end := a.ValueOffsets(int(i))
+				total += int(end - start)
+			}
+		}
 
 		r.Reserve(indices.Len())
+		valueBuilder.Reserve(total)
+		// AppendIndices advances the dictionary builder's length, which the list
+		// builder reads for its offsets. Resizing the builder to its length after
+		// every row would instead shrink its capacity, so the next row would grow
+		// and zero the buffers again, which is quadratic in the number of rows.
+		var rowIndices []int
 		for _, i := range indices.Int32Values() {
 			if a.IsNull(int(i)) {
 				r.AppendNull()
@@ -266,12 +278,11 @@ func TakeListColumn(ctx context.Context, a *array.List, idx int, arr []arrow.Arr
 
 			r.Append(true)
 			start, end := a.ValueOffsets(int(i))
+			rowIndices = rowIndices[:0]
 			for j := start; j < end; j++ {
-				idxBuilder.Append(listValues.GetValueIndex(int(j)))
+				rowIndices = append(rowIndices, listValues.GetValueIndex(int(j)))
 			}
-			// Resize is necessary here for the correct offsets to be appended to
-			// the list builder. Otherwise, length will remain at 0.
-			valueBuilder.Resize(idxBuilder.Len())
+			valueBuilder.AppendIndices(rowIndices, nil)
 		}
 
 		arr[idx] = r.NewArray()
